@@ -1,0 +1,104 @@
+# Copiar para .github/workflows/docker-image.yml no fork da calculadora do Simples Nacional (com o Dockerfile da mesma pasta).
+# A pasta flyway/ vem do regime regular na versão travada em RTC_REGULAR_REF (variável do repositório; padrão abaixo).
+name: Docker Image CI
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RTC_REGULAR_REPOSITORY: ReceitaFederal/calculadora-rtc-regime-regular
+  # Mesma versão da imagem do regime regular em produção: as duas calculadoras leem bancos gerados pelos mesmos scripts.
+  RTC_REGULAR_REF: ${{ vars.RTC_REGULAR_REF || '1.7.2' }}
+
+jobs:
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Checkout flyway scripts (regime regular)
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ env.RTC_REGULAR_REPOSITORY }}
+        ref: ${{ env.RTC_REGULAR_REF }}
+        path: regime-regular
+        sparse-checkout: flyway
+
+    - name: Copy flyway scripts
+      run: cp -r regime-regular/flyway ./flyway
+
+    - name: Set up Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '25'
+        cache: maven
+
+    - name: Generate database
+      run: mkdir -p calculadora/db && ./mvnw -B flyway:migrate -Dflyway.configFiles=./flyway/flyway-pro.conf --errors
+
+    - name: Unit tests
+      run: ./mvnw -B test
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Checkout flyway scripts (regime regular)
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ env.RTC_REGULAR_REPOSITORY }}
+        ref: ${{ env.RTC_REGULAR_REF }}
+        path: regime-regular
+        sparse-checkout: flyway
+
+    - name: Copy flyway scripts
+      run: cp -r regime-regular/flyway ./flyway
+
+    - name: Docker meta
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: carlosaurelio/calculadora-rtc-simples-nacional
+        flavor: latest=true
+        tags: type=sha
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Login to Docker Hub
+      if: github.ref == 'refs/heads/main'
+      uses: docker/login-action@v3
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+    - name: Build and push
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: ./Dockerfile
+        push: ${{ github.ref == 'refs/heads/main' }}
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max

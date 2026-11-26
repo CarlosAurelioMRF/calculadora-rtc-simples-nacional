@@ -25,3 +25,7 @@ replay_pid*
 
 # Build
 .mirror-manifest
+
+# Scripts do banco: vêm do regime regular no CI (workflow docker-image.yml); cópia local só para o docker build
+/flyway/
+/calculadora/
